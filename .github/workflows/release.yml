@@ -1,0 +1,164 @@
+name: Release Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      releasetag:
+        description: 'Release 标签 (例如: v1.0.0)'
+        required: true
+        type: string
+      is_preview:
+        description: '是否为 Preview (预览版) Release?'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_VERSION: '10.0.x'
+  NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
+
+jobs:
+  # Windows: WinAppSDK
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache NuGet Packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ env.NUGET_CACHE_KEY }}-win
+          restore-keys: nuget-win-
+
+      - uses: ./.github/steps/install_dependencies
+        with:
+          target-platform: 'windows'
+          dotnet-version: '${{ env.DOTNET_VERSION }}'
+          sdkVersion: '26100'
+
+      - run: dotnet restore
+      - run: dotnet publish -c Release -f net10.0-windows10.0.26100
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-artifacts
+          path: '**/net10.0-windows10.0.26100/publish/**'
+
+  # Linux: Android + Wasm + Desktop
+  build-linux:
+    name: Build Android, Wasm & Desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache NuGet Packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ env.NUGET_CACHE_KEY }}-linux
+          restore-keys: nuget-linux-
+
+      - uses: ./.github/steps/install_dependencies
+        with:
+          target-platform: 'android web desktop'
+          dotnet-version: '${{ env.DOTNET_VERSION }}'
+
+      - run: dotnet restore
+
+      - name: Build Android
+        run: dotnet publish -c Release -f net10.0-android -p:AndroidPackageFormat=apk
+
+      - name: Build Wasm
+        run: dotnet publish -c Release -f net10.0-browserwasm
+
+      - name: Build Desktop
+        run: dotnet publish -c Release -f net10.0-desktop
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-artifacts
+          path: |
+            **/net10.0-android/**/*.apk
+            **/net10.0-android/**/*.aab
+            **/net10.0-browserwasm/publish/**
+            **/net10.0-desktop/publish/**
+
+  # 汇总 & 发布
+  release:
+    name: Package & Release
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: downloaded
+
+      - name: Package & Generate SHA256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts
+          
+          # Android APK
+          $apkFile = Get-ChildItem -Path downloaded -Recurse -Filter "*.apk" | Select-Object -First 1
+          if ($apkFile) {
+            Copy-Item -Path $apkFile.FullName -Destination artifacts/ClassTeacherWorkbench-Android.apk -Force
+            Write-Host "[OK] Copied APK: $($apkFile.Name)"
+          } else {
+            Write-Warning "No APK file found!"
+          }
+          
+          # Android AAB
+          $aabFile = Get-ChildItem -Path downloaded -Recurse -Filter "*.aab" | Select-Object -First 1
+          if ($aabFile) {
+            Copy-Item -Path $aabFile.FullName -Destination artifacts/ClassTeacherWorkbench-Android.aab -Force
+            Write-Host "[OK] Copied AAB: $($aabFile.Name)"
+          } else {
+            Write-Warning "No AAB file found!"
+          }
+          
+          # 打包 Windows / Wasm / Desktop 为 ZIP
+          $platforms = @{
+            'net10.0-windows10.0.26100' = 'ClassTeacherWorkbench-Windows.zip'
+            'net10.0-browserwasm'       = 'ClassTeacherWorkbench-Wasm.zip'
+            'net10.0-desktop'           = 'ClassTeacherWorkbench-Desktop.zip'
+          }
+          
+          foreach ($tfm in $platforms.Keys) {
+            $publishDir = Get-ChildItem -Path downloaded -Recurse -Directory | 
+              Where-Object { $_.FullName -match [regex]::Escape($tfm) -and $_.Name -eq 'publish' } | 
+              Select-Object -First 1
+            
+            if ($publishDir) {
+              $zipPath = "artifacts/$($platforms[$tfm])"
+              Compress-Archive -Path "$($publishDir.FullName)/*" -DestinationPath $zipPath -Force
+              Write-Host "[OK] Created ZIP: $($platforms[$tfm]) from $($publishDir.FullName)"
+            } else {
+              Write-Warning "No publish directory found for TFM: $tfm"
+            }
+          }
+          
+          # 生成 SHA256 .sigstore 校验文件
+          Get-ChildItem -Path artifacts -File | Where-Object { $_.Extension -in '.apk','.aab','.zip' } | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+            Set-Content -Path "$($_.FullName).sigstore" -Value "$hash  $($_.Name)" -NoNewline
+            Write-Host "[OK] SHA256 for $($_.Name): $hash"
+          }
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.event.inputs.releasetag }}
+          name: Release ${{ github.event.inputs.releasetag }}
+          prerelease: ${{ github.event.inputs.is_preview }}
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          files: artifacts/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

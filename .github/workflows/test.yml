@@ -1,0 +1,57 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+      - 'release/**'
+
+env:
+  STEP_TIMEOUT_MINUTES: 60
+  DOTNET_VERSION: '10.0.x'
+  NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}-smoke
+
+jobs:
+  smoke_test:
+    name: Smoke Test (Debug Build of Workbench)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # 环境配置
+      - name: Install Dependencies
+        timeout-minutes: ${{ fromJSON(env.STEP_TIMEOUT_MINUTES) }}
+        uses: "./.github/steps/install_dependencies"
+        with:
+          target-platform: 'windows'
+          dotnet-version: '${{ env.DOTNET_VERSION }}'
+          sdkVersion: '26100'
+
+      # 显式 NuGet 缓存
+      - name: Cache NuGet Packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ env.NUGET_CACHE_KEY }}-win
+          restore-keys: |
+            nuget-smoke-win-
+            nuget-win-
+
+      # 依赖还原
+      - name: Restore Dependencies
+        run: dotnet restore ./Workbench/Workbench.csproj
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      # 构建时跳过自动 restore
+      - name: Build Workbench (Debug)
+        shell: pwsh
+        run: dotnet build ./Workbench/Workbench.csproj -c Debug --no-restore
