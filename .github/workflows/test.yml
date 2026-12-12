@@ -14,12 +14,15 @@ on:
 env:
   STEP_TIMEOUT_MINUTES: 60
   DOTNET_VERSION: '10.0.x'
-  NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}-smoke
 
 jobs:
   smoke_test:
     name: Smoke Test (Debug Build of Workbench)
     runs-on: windows-latest
+
+    env:
+      NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}-smoke
+
     steps:
       - uses: actions/checkout@v7
         with:

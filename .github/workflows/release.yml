@@ -18,13 +18,16 @@ permissions:
 
 env:
   DOTNET_VERSION: '10.0.x'
-  NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
 
 jobs:
   # Windows: WinAppSDK
   build-windows:
     name: Build Windows
     runs-on: windows-latest
+
+    env:
+      NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
+
     steps:
       - uses: actions/checkout@v7
 
@@ -42,17 +45,28 @@ jobs:
           sdkVersion: '26100'
 
       - run: dotnet restore
-      - run: dotnet publish -c Release -f net10.0-windows10.0.26100
+
+      - name: Build Windows ARM64
+        run: dotnet publish -c Release -f net10.0-windows10.0.26100 -r win-arm64
+
+      - name: Build Windows x64
+        run: dotnet publish -c Release -f net10.0-windows10.0.26100 -r win-x64
 
       - uses: actions/upload-artifact@v7
         with:
           name: windows-artifacts
-          path: '**/net10.0-windows10.0.26100/publish/**'
+          path: |
+            **/net10.0-windows10.0.26100/publish/**
+            **/net10.0-windows10.0.26100/*/publish/**
 
   # Linux: Android + Wasm + Desktop
   build-linux:
     name: Build Android, Wasm & Desktop
     runs-on: ubuntu-latest
+
+    env:
+      NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
+
     steps:
       - uses: actions/checkout@v7
 
@@ -104,51 +118,68 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts
-          
+
           # Android APK
           $apkFile = Get-ChildItem -Path downloaded -Recurse -Filter "*.apk" | Select-Object -First 1
           if ($apkFile) {
-            Copy-Item -Path $apkFile.FullName -Destination artifacts/ClassTeacherWorkbench-Android.apk -Force
-            Write-Host "[OK] Copied APK: $($apkFile.Name)"
+              Copy-Item -Path $apkFile.FullName -Destination "artifacts/ClassTeacherWorkbench-Android.apk" -Force
+              Write-Host "[OK] Copied APK: $($apkFile.Name)"
           } else {
-            Write-Warning "No APK file found!"
+              Write-Warning "No APK file found!"
           }
-          
+
           # Android AAB
           $aabFile = Get-ChildItem -Path downloaded -Recurse -Filter "*.aab" | Select-Object -First 1
           if ($aabFile) {
-            Copy-Item -Path $aabFile.FullName -Destination artifacts/ClassTeacherWorkbench-Android.aab -Force
-            Write-Host "[OK] Copied AAB: $($aabFile.Name)"
+              Copy-Item -Path $aabFile.FullName -Destination "artifacts/ClassTeacherWorkbench-Android.aab" -Force
+              Write-Host "[OK] Copied AAB: $($aabFile.Name)"
           } else {
-            Write-Warning "No AAB file found!"
+              Write-Warning "No AAB file found!"
           }
-          
+
           # 打包 Windows / Wasm / Desktop 为 ZIP
           $platforms = @{
-            'net10.0-windows10.0.26100' = 'ClassTeacherWorkbench-Windows.zip'
-            'net10.0-browserwasm'       = 'ClassTeacherWorkbench-Wasm.zip'
-            'net10.0-desktop'           = 'ClassTeacherWorkbench-Desktop.zip'
+              'net10.0-windows10.0.26100/win-arm64' = 'ClassTeacherWorkbench-Windows-ARM64.zip'
+              'net10.0-windows10.0.26100/win-x64'   = 'ClassTeacherWorkbench-Windows-x64.zip'
+              'net10.0-browserwasm'                 = 'ClassTeacherWorkbench-Wasm.zip'
+              'net10.0-desktop'                     = 'ClassTeacherWorkbench-Desktop.zip'
           }
-          
-          foreach ($tfm in $platforms.Keys) {
-            $publishDir = Get-ChildItem -Path downloaded -Recurse -Directory | 
-              Where-Object { $_.FullName -match [regex]::Escape($tfm) -and $_.Name -eq 'publish' } | 
-              Select-Object -First 1
-            
-            if ($publishDir) {
-              $zipPath = "artifacts/$($platforms[$tfm])"
-              Compress-Archive -Path "$($publishDir.FullName)/*" -DestinationPath $zipPath -Force
-              Write-Host "[OK] Created ZIP: $($platforms[$tfm]) from $($publishDir.FullName)"
-            } else {
-              Write-Warning "No publish directory found for TFM: $tfm"
-            }
+
+          foreach ($key in $platforms.Keys) {
+              $parts = $key -split '/'
+              $tfm = $parts[0]
+              $rid = if ($parts.Count -gt 1) { $parts[1] } else { $null }
+
+              # 精确匹配：TFM 父目录 + 可选的 RID 祖父目录 + publish 目录名
+              $publishDir = Get-ChildItem -Path downloaded -Directory -Recurse -Depth 3 | 
+                  Where-Object { 
+                      $_.Parent.Name -eq $tfm -and 
+                      $_.Name -eq 'publish' -and
+                      ($null -eq $rid -or $_.Parent.Parent.Name -eq $rid)
+                  } | 
+                  Sort-Object FullName | 
+                  Select-Object -First 1
+              
+              if ($publishDir) {
+                  $zipPath = "artifacts/$($platforms[$key])"
+                  Compress-Archive -Path "$($publishDir.FullName)/*" -DestinationPath $zipPath -Force
+                  Write-Host "[OK] Created ZIP: $($platforms[$key])"
+              } else {
+                  # Windows 架构缺失应视为严重错误
+                  if ($rid) {
+                      Write-Error "CRITICAL: Missing Windows publish for RID: $rid"
+                      exit 1
+                  } else {
+                      Write-Warning "No publish directory found for TFM: $tfm"
+                  }
+              }
           }
-          
+
           # 生成 SHA256 .sigstore 校验文件
           Get-ChildItem -Path artifacts -File | Where-Object { $_.Extension -in '.apk','.aab','.zip' } | ForEach-Object {
-            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
-            Set-Content -Path "$($_.FullName).sigstore" -Value "$hash  $($_.Name)" -NoNewline
-            Write-Host "[OK] SHA256 for $($_.Name): $hash"
+              $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+              Set-Content -Path "$($_.FullName).sigstore" -Value "$hash  $($_.Name)" -NoNewline
+              Write-Host "[OK] SHA256 for $($_.Name): $hash"
           }
 
       - name: Create GitHub Release
@@ -159,6 +190,13 @@ jobs:
           prerelease: ${{ github.event.inputs.is_preview }}
           generate_release_notes: true
           fail_on_unmatched_files: false
-          files: artifacts/*
+          files: |
+            artifacts/*.apk
+            artifacts/*.aab
+            artifacts/*-ARM64.zip
+            artifacts/*-x64.zip
+            artifacts/*-Wasm.zip
+            artifacts/*-Desktop.zip
+            artifacts/*.sigstore
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
