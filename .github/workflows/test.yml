@@ -20,9 +20,6 @@ jobs:
     name: Smoke Test (Debug Build of Workbench)
     runs-on: windows-latest
 
-    env:
-      NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}-smoke
-
     steps:
       - uses: actions/checkout@v7
         with:
@@ -42,7 +39,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
-          key: ${{ env.NUGET_CACHE_KEY }}-win
+          key: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}-smoke-win
           restore-keys: |
             nuget-smoke-win-
             nuget-win-

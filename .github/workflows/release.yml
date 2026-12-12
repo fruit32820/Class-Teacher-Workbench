@@ -25,9 +25,6 @@ jobs:
     name: Build Windows
     runs-on: windows-latest
 
-    env:
-      NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
-
     steps:
       - uses: actions/checkout@v7
 
@@ -35,7 +32,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
-          key: ${{ env.NUGET_CACHE_KEY }}-win
+          key: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}-win
           restore-keys: nuget-win-
 
       - uses: ./.github/steps/install_dependencies
@@ -64,9 +61,6 @@ jobs:
     name: Build Android, Wasm & Desktop
     runs-on: ubuntu-latest
 
-    env:
-      NUGET_CACHE_KEY: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
-
     steps:
       - uses: actions/checkout@v7
 
@@ -74,7 +68,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
-          key: ${{ env.NUGET_CACHE_KEY }}-linux
+          key: nuget-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}-linux
           restore-keys: nuget-linux-
 
       - uses: ./.github/steps/install_dependencies
