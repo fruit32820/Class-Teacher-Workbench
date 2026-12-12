@@ -1,4 +1,4 @@
-name: 🐞 Bug
+name: Bug
 title: '[BUG] <title>'
 description: File a bug report
 labels: ["bug", "to verify"]
@@ -24,7 +24,7 @@ body:
       placeholder: |
         1. Create a File > New App
         2. Add a `Button` like so: `<Button Text="this is a bug" />`
-        3. Click the added button and observe the bug 🐞
+        3. Click the added button and observe the bug
 
         Expected outcome: a bug was added
         Actual outcome: a ladybug appeared
